@@ -1,3 +1,7 @@
+const supabaseUrl = 'https://vmcpmzjfpyjgjobiprtp.supabase.co';
+const supabaseKey = 'TEMPEL_PUBLISHABLE_KEY_KAMU_DISINI';
+const db = supabase.createClient(supabaseUrl, supabaseKey);
+
 /* ========== BalitaKu - script.js ========== */
 (function () {
   "use strict";
