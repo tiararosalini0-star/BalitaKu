@@ -1,5 +1,5 @@
 const supabaseUrl = 'https://vmcpmzjfpyjgjobiprtp.supabase.co';
-const supabaseKey = 'TEMPEL_PUBLISHABLE_KEY_KAMU_DISINI';
+const supabaseKey = 'sb_publishable_vXSFdhxOLtyCVMV2xbdMPA_xeYeHEQv';
 const db = supabase.createClient(supabaseUrl, supabaseKey);
 
 // 1. Autentikasi Pengguna (Tabel users)
