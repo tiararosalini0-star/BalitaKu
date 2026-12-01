@@ -2,6 +2,110 @@ const supabaseUrl = 'https://vmcpmzjfpyjgjobiprtp.supabase.co';
 const supabaseKey = 'TEMPEL_PUBLISHABLE_KEY_KAMU_DISINI';
 const db = supabase.createClient(supabaseUrl, supabaseKey);
 
+// 1. Simpan data balita baru
+async function tambahBalita(namaBalita, tanggalLahir, jenisKelamin, idUser = null) {
+  const payload = {
+    nama_balita: namaBalita,
+    tanggal_lahir: tanggalLahir, // format: 'YYYY-MM-DD'
+    jenis_kelamin: jenisKelamin
+  };
+  if (idUser) payload.id_user = idUser;
+
+  const { data, error } = await db
+    .from('balita')
+    .insert([payload])
+    .select();
+
+  if (error) {
+    console.error('Error tambahBalita:', error);
+    alert('Gagal menyimpan data balita: ' + error.message);
+    return null;
+  }
+  return data[0];
+}
+
+// 2. Ambil nomor antrean berikutnya & simpan ke tabel antrean
+async function ambilAntreanPosyandu(namaPosyandu, jadwalKunjungan, idBalita = null) {
+  // Cari nomor antrean terakhir di posyandu yang sama pada jadwal tersebut
+  const { data: antreanLama, error: cekError } = await db
+    .from('antrean')
+    .select('nomor_antrean')
+    .eq('nama_posyandu', namaPosyandu)
+    .order('nomor_antrean', { ascending: false })
+    .limit(1);
+
+  if (cekError) {
+    console.error('Error cek antrean:', cekError);
+    alert('Gagal mengecek nomor antrean: ' + cekError.message);
+    return null;
+  }
+
+  const nomorBerikutnya = antreanLama && antreanLama.length > 0
+    ? antreanLama[0].nomor_antrean + 1
+    : 1;
+
+  const payload = {
+    nama_posyandu: namaPosyandu,
+    jadwal_kunjungan: jadwalKunjungan, // format ISO/timestamp, misal: '2026-12-03 09:00:00'
+    nomor_antrean: nomorBerikutnya,
+    status: 'Menunggu'
+  };
+  if (idBalita) payload.id_balita = idBalita;
+
+  const { data, error } = await db
+    .from('antrean')
+    .insert([payload])
+    .select();
+
+  if (error) {
+    console.error('Error ambilAntreanPosyandu:', error);
+    alert('Gagal mengambil nomor antrean: ' + error.message);
+    return null;
+  }
+  return data[0];
+}
+
+// 3. Simpan hasil checkup & ambil riwayat untuk kurva pertumbuhan
+async function simpanCheckup(idBalita, usiaBulan, beratBadan, statusGizi, tanggalPeriksa = null) {
+  const payload = {
+    id_balita: idBalita,
+    usia_bulan: Number(usiaBulan),
+    berat_badan: Number(beratBadan),
+    status_gizi: statusGizi
+  };
+  if (tanggalPeriksa) payload.tanggal_periksa = tanggalPeriksa;
+
+  const { data, error } = await db
+    .from('checkup')
+    .insert([payload])
+    .select();
+
+  if (error) {
+    console.error('Error simpanCheckup:', error);
+    alert('Gagal menyimpan checkup: ' + error.message);
+    return null;
+  }
+  return data[0];
+}
+
+async function ambilRiwayatCheckup(idBalita = null) {
+  let query = db
+    .from('checkup')
+    .select('*')
+    .order('usia_bulan', { ascending: true });
+
+  if (idBalita) {
+    query = query.eq('id_balita', idBalita);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    console.error('Error ambilRiwayatCheckup:', error);
+    return [];
+  }
+  return data;
+}
+
 /* ========== BalitaKu - script.js ========== */
 (function () {
   "use strict";
