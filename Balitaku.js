@@ -1,12 +1,12 @@
 const supabaseUrl = 'https://vmcpmzjfpyjgjobiprtp.supabase.co';
-const supabaseKey = 'TEMPEL_PUBLISHABLE_KEY_KAMU_DISINI';
+const supabaseKey = 'sb_publishable_vXSFdhxOLtyCVMV2xbdMPA_xeYeHEQv';
 const db = supabase.createClient(supabaseUrl, supabaseKey);
 
 // 1. Simpan data balita baru
 async function tambahBalita(namaBalita, tanggalLahir, jenisKelamin, idUser = null) {
   const payload = {
     nama_balita: namaBalita,
-    tanggal_lahir: tanggalLahir, // format: 'YYYY-MM-DD'
+    tanggal_lahir: tanggalLahir,
     jenis_kelamin: jenisKelamin
   };
   if (idUser) payload.id_user = idUser;
@@ -26,7 +26,6 @@ async function tambahBalita(namaBalita, tanggalLahir, jenisKelamin, idUser = nul
 
 // 2. Ambil nomor antrean berikutnya & simpan ke tabel antrean
 async function ambilAntreanPosyandu(namaPosyandu, jadwalKunjungan, idBalita = null) {
-  // Cari nomor antrean terakhir di posyandu yang sama pada jadwal tersebut
   const { data: antreanLama, error: cekError } = await db
     .from('antrean')
     .select('nomor_antrean')
@@ -46,7 +45,7 @@ async function ambilAntreanPosyandu(namaPosyandu, jadwalKunjungan, idBalita = nu
 
   const payload = {
     nama_posyandu: namaPosyandu,
-    jadwal_kunjungan: jadwalKunjungan, // format ISO/timestamp, misal: '2026-12-03 09:00:00'
+    jadwal_kunjungan: jadwalKunjungan,
     nomor_antrean: nomorBerikutnya,
     status: 'Menunggu'
   };
@@ -110,12 +109,12 @@ async function ambilRiwayatCheckup(idBalita = null) {
 (function () {
   "use strict";
 
-  /* ---------- Data (ganti dengan data dari backend/API) ---------- */
+  /* ---------- Data ---------- */
   var KEY = "balitaku-data";
   var S = {
     aktif: 1,
     anak: [{
-      id: 1, nama: "Fadhil Nurazka", lahir: "2025-07-13", jk: "L", ortu: "Ibu Siti Nurazka", alamat: "Kesawan, Medan",
+      id: 1, uuid: null, nama: "Fadhil Nurazka", lahir: "2025-07-13", jk: "L", ortu: "Ibu Siti Nurazka", alamat: "Kesawan, Medan",
       pengukuran: [
         { bulan: 0, kg: 3.4, tb: 50 }, { bulan: 3, kg: 6.2, tb: 60 }, { bulan: 6, kg: 7.6, tb: 66 },
         { bulan: 9, kg: 8.8, tb: 71 }, { bulan: 12, kg: 9.5, tb: 75 }, { bulan: 15, kg: 10.0, tb: 79 }
@@ -130,6 +129,62 @@ async function ambilRiwayatCheckup(idBalita = null) {
   };
   try { var raw = localStorage.getItem(KEY); if (raw) S = JSON.parse(raw); } catch (e) {}
   function simpan() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+  /* ---------- Sinkronisasi Awal dari Supabase ---------- */
+  async function muatDataSupabase() {
+    try {
+      const { data: listBalita, error: errB } = await db
+        .from('balita')
+        .select('*')
+        .order('nama_balita', { ascending: true });
+
+      if (!errB && listBalita && listBalita.length > 0) {
+        const listCheckup = await ambilRiwayatCheckup();
+        S.anak = listBalita.map(function (b, idx) {
+          const lama = S.anak.find(function (x) { return x.uuid === b.id_balita || x.nama === b.nama_balita; });
+          const ukurDb = listCheckup
+            .filter(function (c) { return c.id_balita === b.id_balita; })
+            .map(function (c) { return { bulan: c.usia_bulan, kg: Number(c.berat_badan), tb: 0 }; });
+
+          return {
+            id: lama ? lama.id : (idx + 1),
+            uuid: b.id_balita,
+            nama: b.nama_balita,
+            lahir: b.tanggal_lahir,
+            jk: b.jenis_kelamin === "Perempuan" || b.jenis_kelamin === "P" ? "P" : "L",
+            ortu: lama && lama.ortu ? lama.ortu : "Orang Tua",
+            alamat: lama && lama.alamat ? lama.alamat : "Medan",
+            pengukuran: ukurDb.length ? ukurDb : (lama ? lama.pengukuran : []),
+            imun: lama ? lama.imun : []
+          };
+        });
+        if (!S.anak.some(function (a) { return a.id === S.aktif; })) {
+          S.aktif = S.anak[0].id;
+        }
+      }
+
+      const { data: listAntrean, error: errA } = await db
+        .from('antrean')
+        .select('*, balita(nama_balita)')
+        .order('nomor_antrean', { ascending: true });
+
+      if (!errA && listAntrean && listAntrean.length > 0) {
+        S.antrean = listAntrean.map(function (a) {
+          return {
+            uuid: a.id_antrean,
+            no: "A-" + ("0" + a.nomor_antrean).slice(-2),
+            nama: a.balita && a.balita.nama_balita ? a.balita.nama_balita : "Peserta Posyandu",
+            st: a.status || "Menunggu"
+          };
+        });
+      }
+
+      simpan();
+      refresh();
+    } catch (e) {
+      console.error("Gagal sinkronisasi Supabase:", e);
+    }
+  }
 
   var VAKSIN = [
     ["HB-0", "Saat lahir"], ["BCG", "Usia 1 bulan"], ["Polio 1", "Usia 1 bulan"], ["DPT-HB-Hib 1", "Usia 2 bulan"],
@@ -333,7 +388,6 @@ async function ambilRiwayatCheckup(idBalita = null) {
   function refresh() { go(cur); }
 
   /* ---------- Pop-up ---------- */
-  var onClose = null;
   function modal(judul, html, wide) {
     $("#mTitle").textContent = judul; $("#mBody").innerHTML = html;
     document.querySelector(".sheet").className = "sheet" + (wide ? " wide" : "");
@@ -345,17 +399,32 @@ async function ambilRiwayatCheckup(idBalita = null) {
   function formAnak() {
     modal("Daftarkan Anak Baru",
       '<form id="fAnak" novalidate><div class="field"><label for="fNama">Nama lengkap anak</label><input id="fNama" required autocomplete="off" placeholder="Contoh: Aisyah Putri"></div>' +
-      '<div class="field"><label for="fLahir">Tanggal lahir</label><input type="date" id="fLahir" required max="2026-10-13"></div>' +
+      '<div class="field"><label for="fLahir">Tanggal lahir</label><input type="date" id="fLahir" required max="2026-12-31"></div>' +
       '<div class="field"><label>Jenis kelamin</label><div class="seg"><label><input type="radio" name="jk" value="L" checked><span>👦 Laki-laki</span></label><label><input type="radio" name="jk" value="P"><span>👧 Perempuan</span></label></div></div>' +
       '<div class="field"><label for="fOrtu">Nama orang tua</label><input id="fOrtu" required autocomplete="off"></div>' +
       '<div class="field"><label for="fAlamat">Alamat</label><input id="fAlamat" autocomplete="off"></div><p id="fErr" class="bad" style="margin-bottom:10px;font-weight:600"></p>' +
       '<div class="actions"><button type="button" class="btn ghost" data-act="tutup">Batal</button><button class="btn" type="submit">Simpan</button></div></form>');
-    $("#fAnak").addEventListener("submit", function (e) {
+    $("#fAnak").addEventListener("submit", async function (e) {
       e.preventDefault();
       var n = $("#fNama").value.trim(), l = $("#fLahir").value, o = $("#fOrtu").value.trim();
+      var jkVal = document.querySelector('input[name="jk"]:checked').value;
       if (!n || !l || !o) { $("#fErr").textContent = "Mohon isi nama anak, tanggal lahir, dan nama orang tua."; return; }
+
+      // Simpan ke Supabase
+      const resDb = await tambahBalita(n, l, jkVal === "L" ? "Laki-laki" : "Perempuan");
+
       var id = Date.now();
-      S.anak.push({ id: id, nama: n, lahir: l, jk: document.querySelector('input[name="jk"]:checked').value, ortu: o, alamat: $("#fAlamat").value.trim(), pengukuran: [], imun: [] });
+      S.anak.push({
+        id: id,
+        uuid: resDb ? resDb.id_balita : null,
+        nama: n,
+        lahir: l,
+        jk: jkVal,
+        ortu: o,
+        alamat: $("#fAlamat").value.trim(),
+        pengukuran: [],
+        imun: []
+      });
       S.aktif = id; simpan(); tutup(); toast("✓ " + n + " berhasil didaftarkan"); go("peserta");
     });
   }
@@ -368,14 +437,30 @@ async function ambilRiwayatCheckup(idBalita = null) {
       '<div class="row2"><div class="field"><label for="cKg">Berat (kg)</label><input id="cKg" type="number" inputmode="decimal" step="0.1" min="1" max="30"></div><div class="field"><label for="cTb">Tinggi (cm)</label><input id="cTb" type="number" inputmode="decimal" step="0.1" min="30" max="130"></div></div>' +
       '<p id="cErr" class="bad" style="margin-bottom:10px;font-weight:600"></p><div class="actions"><button type="button" class="btn ghost" data-act="tutup">Batal</button><button class="btn" type="submit">Simpan</button></div></form>');
     $("#cAnak").addEventListener("change", function () { S.aktif = +this.value; $("#cBln").value = usia(aktif().lahir); });
-    $("#fCek").addEventListener("submit", function (e) {
+    $("#fCek").addEventListener("submit", async function (e) {
       e.preventDefault();
       var b = parseInt($("#cBln").value, 10), kg = parseFloat($("#cKg").value.replace(",", ".")), tb = parseFloat($("#cTb").value.replace(",", "."));
       if (isNaN(b) || isNaN(kg)) { $("#cErr").textContent = "Mohon isi usia dan berat badan."; return; }
-      var an = aktif(); an.pengukuran = an.pengukuran.filter(function (p) { return p.bulan !== b; });
+      var an = aktif();
+      var s = status(b, kg);
+
+      // Pastikan anak punya uuid di Supabase sebelum simpan checkup
+      let targetUuid = an.uuid;
+      if (!targetUuid) {
+        const balitaBaru = await tambahBalita(an.nama, an.lahir, an.jk === "L" ? "Laki-laki" : "Perempuan");
+        if (balitaBaru) {
+          targetUuid = balitaBaru.id_balita;
+          an.uuid = targetUuid;
+        }
+      }
+      if (targetUuid) {
+        await simpanCheckup(targetUuid, b, kg, s.teks);
+      }
+
+      an.pengukuran = an.pengukuran.filter(function (p) { return p.bulan !== b; });
       an.pengukuran.push({ bulan: b, kg: kg, tb: isNaN(tb) ? 0 : tb });
       an.pengukuran.sort(function (x, y) { return x.bulan - y.bulan; });
-      simpan(); tutup(); var s = status(b, kg); toast("✓ Tersimpan. " + s.badge); go(cur === "rekam" ? "rekam" : "dashboard");
+      simpan(); tutup(); toast("✓ Tersimpan. " + s.badge); go(cur === "rekam" ? "rekam" : "dashboard");
     });
   }
 
@@ -387,7 +472,7 @@ async function ambilRiwayatCheckup(idBalita = null) {
   }
 
   /* ---------- Aksi ---------- */
-  document.addEventListener("click", function (e) {
+  document.addEventListener("click", async function (e) {
     if (e.target.id === "modal") return tutup();
     var t = e.target.closest("[data-act]"); if (!t) return;
     var act = t.getAttribute("data-act");
@@ -407,15 +492,35 @@ async function ambilRiwayatCheckup(idBalita = null) {
     else if (act === "ambilAntrean") {
       var an = S.anak.filter(function (x) { return x.id === +$("#aAnak").value; })[0], tgl = $("#aTgl").value;
       if (!tgl) return toast("Pilih tanggal kunjungan dulu");
-      var no = "A-" + ("0" + (S.antrean.length + 1)).slice(-2), d = new Date(tgl);
-      S.antrean.push({ no: no, nama: an.nama, st: "Menunggu" });
-      S.tiket = { no: no, nama: an.nama, tgl: d.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }) };
+
+      // Pastikan balita punya uuid di Supabase jika belum ada
+      let targetUuid = an.uuid;
+      if (!targetUuid) {
+        const balitaBaru = await tambahBalita(an.nama, an.lahir, an.jk === "L" ? "Laki-laki" : "Perempuan");
+        if (balitaBaru) {
+          targetUuid = balitaBaru.id_balita;
+          an.uuid = targetUuid;
+        }
+      }
+
+      const resAntre = await ambilAntreanPosyandu("Posyandu Kesawan", tgl + " 09:30:00", targetUuid);
+      var nomorUrut = resAntre ? resAntre.nomor_antrean : (S.antrean.length + 1);
+      var no = "A-" + ("0" + nomorUrut).slice(-2), d = new Date(tgl);
+
+      S.antrean.push({ uuid: resAntre ? resAntre.id_antrean : null, no: no, nama: an.nama, st: "Menunggu" });
+      S.tiket = { uuid: resAntre ? resAntre.id_antrean : null, no: no, nama: an.nama, tgl: d.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }) };
       simpan(); toast("✓ Nomor antrean " + no + " didapat"); refresh();
     }
     else if (act === "batalAntre") {
       modal("Batalkan antrean?", '<p style="margin-bottom:16px;font-size:16px">Nomor ' + S.tiket.no + ' akan dihapus dari daftar.</p><div class="actions"><button class="btn ghost" data-act="tutup">Tidak</button><button class="btn" data-act="yaBatal">Ya, batalkan</button></div>');
     }
-    else if (act === "yaBatal") { S.antrean = S.antrean.filter(function (x) { return x.no !== S.tiket.no; }); S.tiket = null; simpan(); tutup(); toast("Antrean dibatalkan"); refresh(); }
+    else if (act === "yaBatal") {
+      if (S.tiket && S.tiket.uuid) {
+        await db.from('antrean').delete().eq('id_antrean', S.tiket.uuid);
+      }
+      S.antrean = S.antrean.filter(function (x) { return x.no !== S.tiket.no; });
+      S.tiket = null; simpan(); tutup(); toast("Antrean dibatalkan"); refresh();
+    }
     else if (act === "logout") {
       modal("Keluar dari BalitaKu?", '<p style="margin-bottom:16px;font-size:16px">Anda perlu masuk lagi untuk membuka data anak.</p><div class="actions"><button class="btn ghost" data-act="tutup">Batal</button><button class="btn" data-act="yaKeluar">Ya, keluar</button></div>');
     }
@@ -443,7 +548,7 @@ async function ambilRiwayatCheckup(idBalita = null) {
   })();
 
   go(location.hash.slice(1) || "dashboard");
+  muatDataSupabase();
 
-  // Tambah hasil checkup dari luar, mis. BalitaKu.tambahPengukuran(18, 10.9)
   window.BalitaKu = { tambahPengukuran: function (b, kg) { var a = aktif(); a.pengukuran.push({ bulan: b, kg: kg, tb: 0 }); a.pengukuran.sort(function (x, y) { return x.bulan - y.bulan; }); simpan(); refresh(); } };
 })();
