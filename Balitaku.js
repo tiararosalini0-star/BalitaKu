@@ -1,8 +1,36 @@
 const supabaseUrl = 'https://vmcpmzjfpyjgjobiprtp.supabase.co';
-const supabaseKey = 'sb_publishable_vXSFdhxOLtyCVMV2xbdMPA_xeYeHEQv';
+const supabaseKey = 'TEMPEL_PUBLISHABLE_KEY_KAMU_DISINI';
 const db = supabase.createClient(supabaseUrl, supabaseKey);
 
-// 1. Simpan data balita baru
+// 1. Autentikasi Pengguna (Tabel users)
+async function loginAtauDaftarUser(namaLengkap, email, role = 'orang_tua') {
+  const { data: existing, error: errCari } = await db
+    .from('users')
+    .select('*')
+    .eq('email', email)
+    .limit(1);
+
+  if (!errCari && existing && existing.length > 0) {
+    return existing[0];
+  }
+
+  const { data: baru, error: errBuat } = await db
+    .from('users')
+    .insert([{
+      nama_lengkap: namaLengkap,
+      email: email,
+      role: role
+    }])
+    .select();
+
+  if (errBuat) {
+    console.error('Error loginAtauDaftarUser:', errBuat);
+    return null;
+  }
+  return baru[0];
+}
+
+// 2. Simpan data balita baru
 async function tambahBalita(namaBalita, tanggalLahir, jenisKelamin, idUser = null) {
   const payload = {
     nama_balita: namaBalita,
@@ -24,7 +52,7 @@ async function tambahBalita(namaBalita, tanggalLahir, jenisKelamin, idUser = nul
   return data[0];
 }
 
-// 2. Ambil nomor antrean berikutnya & simpan ke tabel antrean
+// 3. Ambil nomor antrean berikutnya & simpan ke tabel antrean
 async function ambilAntreanPosyandu(namaPosyandu, jadwalKunjungan, idBalita = null) {
   const { data: antreanLama, error: cekError } = await db
     .from('antrean')
@@ -64,7 +92,7 @@ async function ambilAntreanPosyandu(namaPosyandu, jadwalKunjungan, idBalita = nu
   return data[0];
 }
 
-// 3. Simpan hasil checkup & ambil riwayat untuk kurva pertumbuhan
+// 4. Simpan hasil checkup & ambil riwayat untuk kurva pertumbuhan
 async function simpanCheckup(idBalita, usiaBulan, beratBadan, statusGizi, tanggalPeriksa = null) {
   const payload = {
     id_balita: idBalita,
@@ -109,12 +137,19 @@ async function ambilRiwayatCheckup(idBalita = null) {
 (function () {
   "use strict";
 
-  /* ---------- Data ---------- */
+  /* ---------- State & Session ---------- */
   var KEY = "balitaku-data";
+  var USER_KEY = "balitaku-user";
+  var currentUser = null;
+  try {
+    var rawUser = localStorage.getItem(USER_KEY);
+    if (rawUser) currentUser = JSON.parse(rawUser);
+  } catch (e) {}
+
   var S = {
     aktif: 1,
     anak: [{
-      id: 1, uuid: null, nama: "Fadhil Nurazka", lahir: "2025-07-13", jk: "L", ortu: "Ibu Siti Nurazka", alamat: "Kesawan, Medan",
+      id: 1, uuid: null, nama: "Fadhil Nurazka", lahir: "2025-07-13", jk: "L", ortu: "Ibu Kasih", alamat: "Kesawan, Medan",
       pengukuran: [
         { bulan: 0, kg: 3.4, tb: 50 }, { bulan: 3, kg: 6.2, tb: 60 }, { bulan: 6, kg: 7.6, tb: 66 },
         { bulan: 9, kg: 8.8, tb: 71 }, { bulan: 12, kg: 9.5, tb: 75 }, { bulan: 15, kg: 10.0, tb: 79 }
@@ -129,8 +164,98 @@ async function ambilRiwayatCheckup(idBalita = null) {
   };
   try { var raw = localStorage.getItem(KEY); if (raw) S = JSON.parse(raw); } catch (e) {}
   function simpan() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+  function simpanUser() {
+    try {
+      if (currentUser) localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+      else localStorage.removeItem(USER_KEY);
+    } catch (e) {}
+  }
 
-  /* ---------- Sinkronisasi Awal dari Supabase ---------- */
+  /* ---------- Artikel Edukasi Terverifikasi (Kemenkes RI, IDAI, WHO) ---------- */
+  var ARTIKEL = [
+    {
+      k: "Imunisasi",
+      ic: "💉",
+      j: "Jadwal & Pentingnya Imunisasi Dasar Lengkap",
+      r: "Panduan resmi imunisasi rutin bayi dan balita agar terlindung dari penyakit menular berbahaya.",
+      sumberNama: "Ayo Sehat — Kementerian Kesehatan RI",
+      sumberUrl: "https://ayosehat.kemkes.go.id/pentingnya-imunisasi-dasar-lengkap-untuk-anak",
+      b: [
+        "Imunisasi dasar lengkap merangsang sistem kekebalan tubuh anak membentuk antibodi spesifik terhadap penyakit seperti Hepatitis B, Tuberkulosis, Polio, Difteri, Pertusis, Tetanus, dan Campak-Rubela.",
+        "Berdasarkan jadwal Kementerian Kesehatan RI dan Ikatan Dokter Anak Indonesia (IDAI), imunisasi rutin diberikan sejak bayi baru lahir hingga usia 18–24 bulan di Posyandu atau Puskesmas.",
+        [
+          "Bawa Buku KIA (Kesehatan Ibu dan Anak) setiap kali berkunjung ke Posyandu",
+          "Batuk pilek ringan tanpa demam tinggi umumnya bukan halangan untuk imunisasi",
+          "Demam ringan atau bengkak lokal setelah suntik adalah respons wajar; kompres hangat dan beri cairan cukup"
+        ],
+        "Bila jadwal imunisasi anak terlewat, segera konsultasikan dengan bidan atau dokter anak untuk mengejar ketertinggalan (catch-up immunization)."
+      ]
+    },
+    {
+      k: "Kesehatan",
+      ic: "🌡️",
+      t: 1,
+      j: "Penanganan Demam pada Anak di Rumah & Tanda Bahaya",
+      r: "Langkah pertolongan pertama berdasarkan rekomendasi Ikatan Dokter Anak Indonesia (IDAI).",
+      sumberNama: "Ikatan Dokter Anak Indonesia (IDAI)",
+      sumberUrl: "https://www.idai.or.id/artikel/klinik/keluhan-anak/penanganan-demam-pada-anak",
+      b: [
+        "Demam (suhu tubuh ≥ 38°C) merupakan mekanisme alami tubuh anak melawan infeksi, bukan penyakit itu sendiri.",
+        [
+          "Pakaikan pakaian yang tipis, longgar, dan menyerap keringat; hindari selimut tebal",
+          "Berikan cairan lebih sering (ASI, air putih, kuah sup, atau oralit) untuk mencegah dehidrasi",
+          "Kompres lipatan ketiak dan selangkangan dengan air hangat (bukan air dingin atau alkohol)",
+          "Berikan parasetamol sesuai dosis berat badan anak bila anak tampak tidak nyaman"
+        ],
+        "Segera bawa ke fasilitas kesehatan jika bayi berusia di bawah 3 bulan mengalami demam, demam berlangsung lebih dari 3 hari, anak kejang, muntah terus-menerus, sesak napas, atau tampak sangat lemas."
+      ]
+    },
+    {
+      k: "Gizi",
+      ic: "🥣",
+      t: 1,
+      j: "Panduan MPASI Bergizi Seimbang untuk Bayi 6–24 Bulan",
+      r: "Prinsip pemberian makanan pendamping ASI kaya protein hewani guna mencegah stunting.",
+      sumberNama: "Ayo Sehat — Kementerian Kesehatan RI",
+      sumberUrl: "https://ayosehat.kemkes.go.id/panduan-pemberian-mpasi-yang-tepat-untuk-bayi",
+      b: [
+        "Memasuki usia 6 bulan, kebutuhan energi dan zat besi bayi tidak lagi tercukupi hanya dari ASI sehingga diperlukan Makanan Pendamping ASI (MPASI) yang adekuat.",
+        [
+          "Usia 6–8 bulan: tekstur bubur kental (puree/mashed), 2–3 kali makan utama + 1–2 kali selingan",
+          "Prioritaskan protein hewani setiap hari (telur, ikan, ayam, daging sapi, hati ayam) untuk mendukung pertumbuhan otak dan tinggi badan",
+          "Tambahkan lemak sehat (minyak kelapa, santan, mentega) untuk meningkatkan densitas energi",
+          "Hindari penambahan gula dan garam berlebih pada bayi di bawah 1 tahun"
+        ],
+        "Lanjutkan pemberian ASI sesuai permintaan anak hingga usia 2 tahun atau lebih."
+      ]
+    },
+    {
+      k: "Tumbuh Kembang",
+      ic: "📏",
+      j: "Memahami Kurva Pertumbuhan Anak Standar WHO",
+      r: "Cara membaca grafik berat badan menurut umur (BB/U) pada Buku KIA dan aplikasi BalitaKu.",
+      sumberNama: "World Health Organization (WHO) — Child Growth Standards",
+      sumberUrl: "https://www.who.int/tools/child-growth-standards/standards/weight-for-age",
+      b: [
+        "Kurva pertumbuhan membandingkan berat badan anak dengan standar referensi pertumbuhan anak sehat dari World Health Organization (WHO) sesuai kelompok usia.",
+        [
+          "Area hijau (Normal): berat badan anak berada dalam rentang standar yang sehat",
+          "Area kuning (Di atas normal): berat badan melebihi batas atas standar, perlu evaluasi pola makan dan aktivitas",
+          "Area merah muda (Di bawah normal): berat badan kurang dari standar, perlu pemantauan gizi intensif bersama kader atau tenaga kesehatan"
+        ],
+        "Selain posisi titik, perhatikan arah garis pertumbuhan: grafik yang terus naik mengikuti pita kurva menunjukkan pertumbuhan yang baik."
+      ]
+    }
+  ];
+
+  var VAKSIN = [
+    ["HB-0", "Saat lahir"], ["BCG", "Usia 1 bulan"], ["Polio 1", "Usia 1 bulan"], ["DPT-HB-Hib 1", "Usia 2 bulan"],
+    ["Polio 2", "Usia 2 bulan"], ["DPT-HB-Hib 2", "Usia 3 bulan"], ["Polio 3", "Usia 3 bulan"],
+    ["DPT-HB-Hib 3", "Usia 4 bulan"], ["Polio 4", "Usia 4 bulan"], ["Campak/MR", "Usia 9 bulan"],
+    ["DPT-HB-Hib lanjutan", "Usia 18 bulan"], ["MR lanjutan", "Usia 18 bulan"]
+  ];
+
+  /* ---------- Sinkronisasi Data dari Supabase ---------- */
   async function muatDataSupabase() {
     try {
       const { data: listBalita, error: errB } = await db
@@ -152,7 +277,7 @@ async function ambilRiwayatCheckup(idBalita = null) {
             nama: b.nama_balita,
             lahir: b.tanggal_lahir,
             jk: b.jenis_kelamin === "Perempuan" || b.jenis_kelamin === "P" ? "P" : "L",
-            ortu: lama && lama.ortu ? lama.ortu : "Orang Tua",
+            ortu: lama && lama.ortu ? lama.ortu : (currentUser ? currentUser.nama_lengkap : "Orang Tua"),
             alamat: lama && lama.alamat ? lama.alamat : "Medan",
             pengukuran: ukurDb.length ? ukurDb : (lama ? lama.pengukuran : []),
             imun: lama ? lama.imun : []
@@ -179,29 +304,32 @@ async function ambilRiwayatCheckup(idBalita = null) {
         });
       }
 
+      const { data: listArtikelDb, error: errArt } = await db
+        .from('artikel')
+        .select('*');
+
+      if (!errArt && listArtikelDb && listArtikelDb.length > 0) {
+        listArtikelDb.forEach(function (item) {
+          if (!ARTIKEL.some(function (x) { return x.j === item.judul; })) {
+            ARTIKEL.push({
+              k: item.kategori || "Kesehatan",
+              ic: "🩺",
+              j: item.judul,
+              r: (item.konten || "").slice(0, 110) + "...",
+              sumberNama: "Kementerian Kesehatan RI (Ayo Sehat)",
+              sumberUrl: "https://ayosehat.kemkes.go.id/",
+              b: [item.konten || "Informasi kesehatan anak dari Posyandu BalitaKu."]
+            });
+          }
+        });
+      }
+
       simpan();
-      refresh();
+      if (currentUser) refresh();
     } catch (e) {
       console.error("Gagal sinkronisasi Supabase:", e);
     }
   }
-
-  var VAKSIN = [
-    ["HB-0", "Saat lahir"], ["BCG", "Usia 1 bulan"], ["Polio 1", "Usia 1 bulan"], ["DPT-HB-Hib 1", "Usia 2 bulan"],
-    ["Polio 2", "Usia 2 bulan"], ["DPT-HB-Hib 2", "Usia 3 bulan"], ["Polio 3", "Usia 3 bulan"],
-    ["DPT-HB-Hib 3", "Usia 4 bulan"], ["Polio 4", "Usia 4 bulan"], ["Campak/MR", "Usia 9 bulan"],
-    ["DPT-HB-Hib lanjutan", "Usia 18 bulan"], ["MR lanjutan", "Usia 18 bulan"]
-  ];
-  var ARTIKEL = [
-    { k: "Imunisasi", ic: "💉", j: "Pentingnya Imunisasi Dasar", r: "Ketahui jadwal imunisasi anak agar terlindung dari penyakit.",
-      b: ["Imunisasi membantu tubuh anak mengenali dan melawan penyakit berbahaya sebelum anak benar-benar sakit.", "Imunisasi dasar lengkap diberikan sejak lahir sampai usia 18 bulan di Posyandu atau Puskesmas.", ["Bawa buku KIA setiap kunjungan", "Anak boleh diimunisasi saat batuk pilek ringan", "Demam ringan setelah imunisasi itu wajar; beri minum lebih banyak"], "Bila anak tertinggal jadwal, jangan menunggu. Segera tanyakan ke kader atau bidan."] },
-    { k: "Kesehatan", ic: "🌡️", t: 1, j: "Tips Mengatasi Demam Tinggi", r: "Langkah di rumah dan kapan harus ke dokter.",
-      b: ["Demam adalah cara tubuh melawan infeksi. Yang penting adalah menjaga anak tetap nyaman.", ["Pakaikan baju tipis dan longgar", "Beri minum sedikit-sedikit tapi sering", "Kompres dengan air hangat, bukan air dingin", "Beri obat penurun demam sesuai petunjuk tenaga kesehatan"], "Segera ke dokter bila demam lebih dari 3 hari, anak kejang, sangat lemas, sulit bernapas, atau bayi di bawah 3 bulan demam."] },
-    { k: "Gizi", ic: "🥣", t: 1, j: "MPASI Pertama untuk Bayi 6 Bulan", r: "Mulai makanan pendamping ASI dengan tepat.",
-      b: ["Mulai usia 6 bulan, ASI saja tidak cukup. Bayi perlu makanan pendamping (MPASI).", ["Mulai dari bubur halus, 2-3 sendok makan", "Tambahkan protein hewani: telur, ikan, hati ayam", "Kenalkan satu bahan baru setiap 3 hari", "Jangan beri gula dan garam berlebihan"], "Teruskan ASI sampai usia 2 tahun atau lebih."] },
-    { k: "Tumbuh Kembang", ic: "📏", j: "Cara Membaca Kurva Pertumbuhan", r: "Pahami arti warna hijau, kuning, dan merah muda.",
-      b: ["Kurva membandingkan berat badan anak dengan standar WHO untuk usia yang sama.", ["Area hijau: berat badan normal", "Area kuning: di atas normal, perlu dipantau", "Area merah muda: di bawah normal, konsultasikan ke kader atau bidan"], "Yang terpenting adalah arah kurva. Anak yang naik teratur sudah baik, meski di bawah median."] }
-  ];
 
   /* ---------- Bantuan ---------- */
   var $ = function (s) { return document.querySelector(s); };
@@ -213,12 +341,75 @@ async function ambilRiwayatCheckup(idBalita = null) {
     return Math.max(0, (n.getFullYear() - l.getFullYear()) * 12 + n.getMonth() - l.getMonth() - (n.getDate() < l.getDate() ? 1 : 0));
   }
   function teksUsia(b) { return b >= 24 ? Math.floor(b / 12) + " thn " + (b % 12) + " bln" : b + " bulan"; }
-  function inisial(n) { return n.split(" ").slice(0, 2).map(function (x) { return x[0]; }).join("").toUpperCase(); }
-  function toast(t) { var e = $("#toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(function () { e.classList.remove("show"); }, 2600); }
+  function inisial(n) { return (n || "BK").split(" ").slice(0, 2).map(function (x) { return x[0]; }).join("").toUpperCase(); }
+  function toast(t) { var e = $("#toast"); if (!e) return; e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(function () { e.classList.remove("show"); }, 2600); }
   function pilihAnakHTML(id) {
     return '<select id="' + id + '" aria-label="Pilih anak">' + S.anak.map(function (a) {
       return '<option value="' + a.id + '"' + (a.id === S.aktif ? " selected" : "") + ">" + esc(a.nama) + "</option>";
     }).join("") + "</select>";
+  }
+
+  function perbaruiHeaderUser() {
+    if (!currentUser) return;
+    var avEl = document.querySelector(".user .av") || document.querySelector(".av");
+    var nmEl = document.querySelector(".user .uname") || document.querySelector(".user b");
+    if (avEl) avEl.textContent = inisial(currentUser.nama_lengkap);
+    if (nmEl) nmEl.textContent = currentUser.nama_lengkap;
+  }
+
+  /* ---------- Layar Login ---------- */
+  function tampilkanLogin() {
+    var appEl = $(".app");
+    var navBot = $("#navBottom");
+    if (navBot) navBot.hidden = true;
+
+    appEl.innerHTML =
+      '<div class="content" style="max-width:440px;margin:6vh auto;padding:24px">' +
+        '<div class="card" style="padding:28px 24px">' +
+          '<div style="text-align:center;margin-bottom:20px">' +
+            '<div style="font-size:44px;margin-bottom:8px">💙</div>' +
+            '<h1 style="font-size:24px;margin-bottom:4px">Masuk ke <b>BalitaKu</b></h1>' +
+            '<p class="sub" style="margin:0">Pantau tumbuh kembang & jadwal Posyandu anak Anda.</p>' +
+          '</div>' +
+          '<form id="formLogin" novalidate>' +
+            '<div class="field"><label for="lNama">Nama Lengkap</label><input id="lNama" required placeholder="Contoh: Ibu Kasih / Tiara" autocomplete="name"></div>' +
+            '<div class="field"><label for="lEmail">Email</label><input id="lEmail" type="email" required placeholder="nama@email.com" autocomplete="email"></div>' +
+            '<div class="field"><label for="lRole">Peran Pengguna</label>' +
+              '<select id="lRole">' +
+                '<option value="orang_tua">Orang Tua / Wali Balita</option>' +
+                '<option value="kader">Kader Posyandu / Bidan</option>' +
+              '</select>' +
+            '</div>' +
+            '<p id="lErr" class="bad" style="margin-bottom:12px;font-weight:600"></p>' +
+            '<button type="submit" id="btnLoginSubmit" class="btn block">Masuk / Daftar Otomatis</button>' +
+          '</form>' +
+        '</div>' +
+      '</div>';
+
+    $("#formLogin").addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var nama = $("#lNama").value.trim();
+      var email = $("#lEmail").value.trim().toLowerCase();
+      var role = $("#lRole").value;
+      if (!nama || !email || email.indexOf("@") === -1) {
+        $("#lErr").textContent = "Mohon masukkan nama lengkap dan alamat email yang valid.";
+        return;
+      }
+
+      var btn = $("#btnLoginSubmit");
+      btn.disabled = true;
+      btn.textContent = "Menghubungkan...";
+
+      const userDb = await loginAtauDaftarUser(nama, email, role);
+      currentUser = userDb || {
+        id_user: null,
+        nama_lengkap: nama,
+        email: email,
+        role: role
+      };
+      simpanUser();
+      location.reload();
+    });
   }
 
   /* ---------- Acuan WHO & status ---------- */
@@ -297,14 +488,16 @@ async function ambilRiwayatCheckup(idBalita = null) {
         return '<a href="#' + n.v + '" data-act="nav" data-v="' + n.v + '"' + (on ? ' class="active" aria-current="page"' : "") + '><svg viewBox="0 0 24 24">' + ic[n.i] + "</svg>" + (short ? n.s : n.l) + "</a>";
       }).join("");
     }
-    $("#navSide").innerHTML = make(false); $("#navBottom").innerHTML = make(true);
+    if ($("#navSide")) $("#navSide").innerHTML = make(false);
+    if ($("#navBottom")) $("#navBottom").innerHTML = make(true);
   }
 
   /* ---------- Tampilan ---------- */
   var V = {};
   V.dashboard = function () {
     var a = aktif(), l = terakhir(a), s = l ? status(l.bulan, l.kg) : null;
-    return '<h1>Selamat datang di <b>BalitaKu</b>!</h1><p class="sub">Kelola informasi pertumbuhan anak dengan mudah.</p>' +
+    var sapaan = currentUser ? ", <b>" + esc(currentUser.nama_lengkap) + "</b>" : " di <b>BalitaKu</b>";
+    return '<h1>Selamat datang' + sapaan + '!</h1><p class="sub">Kelola informasi pertumbuhan anak dengan mudah.</p>' +
       '<div class="quick">' +
       q("antrean", "🎫", "Ambil Antrean") + q("tambahAnak", "👶", "Daftarkan Anak") + q("tambahCek", "⚖️", "Input Checkup") + q("artikel", "📖", "Baca Artikel") + "</div>" +
       '<div class="stats"><div class="stat"><small>Usia terakhir</small><strong>' + (l ? teksUsia(l.bulan) : "–") + '</strong></div>' +
@@ -312,8 +505,8 @@ async function ambilRiwayatCheckup(idBalita = null) {
       '<div class="stat"><small>Status gizi</small><strong class="' + (s ? s.cls : "") + '">' + (s ? s.teks : "–") + "</strong></div></div>" +
       '<div class="grid"><div class="col">' +
       '<section class="card"><h2>Jadwal Kunjungan Selanjutnya</h2><div class="visit"><div class="ico">📅</div><div><div class="name">' + esc(a.nama) + '</div><div class="place">Posyandu Kesawan</div><div class="time">25 Oktober 2026, 09.30</div><button class="link" data-act="nav" data-v="antrean">Ambil nomor antrean →</button></div></div></section>' +
-      '<section class="card"><h2 style="margin-bottom:14px">Artikel Edukasi</h2>' + [0, 1].map(function (i) {
-        return '<article class="art"><div class="info"><h3>' + ARTIKEL[i].j + "</h3><p>" + ARTIKEL[i].r + '</p><button class="link" data-act="baca" data-i="' + i + '">Baca sekarang</button></div><div class="tile' + (ARTIKEL[i].t ? " o" : "") + '">' + ARTIKEL[i].ic + "</div></article>";
+      '<section class="card"><h2 style="margin-bottom:14px">Artikel Edukasi Resmi</h2>' + [0, 1].map(function (i) {
+        return '<article class="art"><div class="info"><h3>' + esc(ARTIKEL[i].j) + "</h3><p>" + esc(ARTIKEL[i].r) + '</p><button class="link" data-act="baca" data-i="' + i + '">Baca selengkapnya →</button></div><div class="tile' + (ARTIKEL[i].t ? " o" : "") + '">' + ARTIKEL[i].ic + "</div></article>";
       }).join("") + "</section></div>" +
       '<section class="card"><div class="kurva-head"><h2>Kurva Pertumbuhan ' + esc(a.nama.split(" ")[0]) + '</h2>' + (s ? '<span class="badge ' + (s.cls === "ok" ? "" : s.cls) + '">' + s.badge + "</span>" : "") + "</div>" +
       '<svg class="chart" viewBox="0 0 479 232" role="img" aria-label="Kurva pertumbuhan berat badan ' + esc(a.nama) + (s ? ". " + s.badge : "") + '."><g id="plot"></g>' +
@@ -354,12 +547,21 @@ async function ambilRiwayatCheckup(idBalita = null) {
 
   var kat = "Semua";
   V.artikel = function () {
-    var ks = ["Semua"].concat(ARTIKEL.map(function (a) { return a.k; }));
-    return '<div class="page-head"><div><h1><b>Artikel</b> Edukasi</h1><p class="sub">Bacaan singkat dan mudah dipahami seputar kesehatan anak.</p></div></div>' +
-      '<div class="chips">' + ks.map(function (k) { return '<button class="chip' + (k === kat ? " on" : "") + '" data-act="kat" data-k="' + k + '">' + k + "</button>"; }).join("") + "</div>" +
+    var daftarKat = [];
+    ARTIKEL.forEach(function (a) { if (daftarKat.indexOf(a.k) === -1) daftarKat.push(a.k); });
+    var ks = ["Semua"].concat(daftarKat);
+
+    return '<div class="page-head"><div><h1><b>Artikel</b> Edukasi</h1><p class="sub">Referensi kesehatan anak terverifikasi dari Kemenkes RI, IDAI, dan WHO.</p></div></div>' +
+      '<div class="chips">' + ks.map(function (k) { return '<button class="chip' + (k === kat ? " on" : "") + '" data-act="kat" data-k="' + esc(k) + '">' + esc(k) + "</button>"; }).join("") + "</div>" +
       '<div class="art-list">' + ARTIKEL.map(function (a, i) {
         if (kat !== "Semua" && a.k !== kat) return "";
-        return '<button class="art-card" data-act="baca" data-i="' + i + '"><span class="tile' + (a.t ? " o" : "") + '">' + a.ic + '</span><span class="tag">' + a.k + "</span><h3>" + a.j + "</h3><p>" + a.r + "</p></button>";
+        return '<button class="art-card" data-act="baca" data-i="' + i + '">' +
+          '<span class="tile' + (a.t ? " o" : "") + '">' + a.ic + '</span>' +
+          '<span class="tag">' + esc(a.k) + "</span>" +
+          "<h3>" + esc(a.j) + "</h3>" +
+          "<p>" + esc(a.r) + "</p>" +
+          '<small style="display:block;margin-top:8px;color:var(--primary);font-weight:600">Sumber: ' + esc(a.sumberNama || "Kemenkes RI") + '</small>' +
+        "</button>";
       }).join("") + "</div>";
   };
 
@@ -382,10 +584,11 @@ async function ambilRiwayatCheckup(idBalita = null) {
     cur = v; renderNav();
     $("#view").innerHTML = V[v]();
     $("#topTitle").textContent = NAV.filter(function (n) { return n.v === v; })[0].l;
+    perbaruiHeaderUser();
     if (v === "dashboard") drawChart();
     window.scrollTo(0, 0);
   }
-  function refresh() { go(cur); }
+  function refresh() { if (currentUser) go(cur); }
 
   /* ---------- Pop-up ---------- */
   function modal(judul, html, wide) {
@@ -397,11 +600,12 @@ async function ambilRiwayatCheckup(idBalita = null) {
   function tutup() { $("#modal").hidden = true; $("#mBody").innerHTML = ""; }
 
   function formAnak() {
+    var defaultOrtu = currentUser ? esc(currentUser.nama_lengkap) : "";
     modal("Daftarkan Anak Baru",
       '<form id="fAnak" novalidate><div class="field"><label for="fNama">Nama lengkap anak</label><input id="fNama" required autocomplete="off" placeholder="Contoh: Aisyah Putri"></div>' +
       '<div class="field"><label for="fLahir">Tanggal lahir</label><input type="date" id="fLahir" required max="2026-12-31"></div>' +
       '<div class="field"><label>Jenis kelamin</label><div class="seg"><label><input type="radio" name="jk" value="L" checked><span>👦 Laki-laki</span></label><label><input type="radio" name="jk" value="P"><span>👧 Perempuan</span></label></div></div>' +
-      '<div class="field"><label for="fOrtu">Nama orang tua</label><input id="fOrtu" required autocomplete="off"></div>' +
+      '<div class="field"><label for="fOrtu">Nama orang tua</label><input id="fOrtu" required autocomplete="off" value="' + defaultOrtu + '"></div>' +
       '<div class="field"><label for="fAlamat">Alamat</label><input id="fAlamat" autocomplete="off"></div><p id="fErr" class="bad" style="margin-bottom:10px;font-weight:600"></p>' +
       '<div class="actions"><button type="button" class="btn ghost" data-act="tutup">Batal</button><button class="btn" type="submit">Simpan</button></div></form>');
     $("#fAnak").addEventListener("submit", async function (e) {
@@ -410,8 +614,7 @@ async function ambilRiwayatCheckup(idBalita = null) {
       var jkVal = document.querySelector('input[name="jk"]:checked').value;
       if (!n || !l || !o) { $("#fErr").textContent = "Mohon isi nama anak, tanggal lahir, dan nama orang tua."; return; }
 
-      // Simpan ke Supabase
-      const resDb = await tambahBalita(n, l, jkVal === "L" ? "Laki-laki" : "Perempuan");
+      const resDb = await tambahBalita(n, l, jkVal === "L" ? "Laki-laki" : "Perempuan", currentUser ? currentUser.id_user : null);
 
       var id = Date.now();
       S.anak.push({
@@ -444,10 +647,9 @@ async function ambilRiwayatCheckup(idBalita = null) {
       var an = aktif();
       var s = status(b, kg);
 
-      // Pastikan anak punya uuid di Supabase sebelum simpan checkup
       let targetUuid = an.uuid;
       if (!targetUuid) {
-        const balitaBaru = await tambahBalita(an.nama, an.lahir, an.jk === "L" ? "Laki-laki" : "Perempuan");
+        const balitaBaru = await tambahBalita(an.nama, an.lahir, an.jk === "L" ? "Laki-laki" : "Perempuan", currentUser ? currentUser.id_user : null);
         if (balitaBaru) {
           targetUuid = balitaBaru.id_balita;
           an.uuid = targetUuid;
@@ -466,9 +668,23 @@ async function ambilRiwayatCheckup(idBalita = null) {
 
   function baca(i) {
     var a = ARTIKEL[i];
-    modal(a.j, '<div class="reader"><span class="tag" style="margin-bottom:14px;display:inline-block">' + a.k + "</span>" + a.b.map(function (x) {
-      return typeof x === "string" ? "<p>" + x + "</p>" : "<ul>" + x.map(function (li) { return "<li>" + li + "</li>"; }).join("") + "</ul>";
-    }).join("") + '</div><button class="btn block" data-act="tutup">Selesai membaca</button>', true);
+    var linkSumber = a.sumberUrl
+      ? '<div style="margin:18px 0;padding:12px 14px;border-radius:12px;background:var(--bg);border:1px solid var(--line)">' +
+          '<small style="display:block;color:var(--muted);margin-bottom:4px">Sumber Resmi & Terverifikasi:</small>' +
+          '<a href="' + esc(a.sumberUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:var(--primary);text-decoration:underline">' +
+            esc(a.sumberNama || a.sumberUrl) + ' ↗' +
+          '</a>' +
+        '</div>'
+      : '';
+
+    modal(a.j,
+      '<div class="reader">' +
+        '<span class="tag" style="margin-bottom:14px;display:inline-block">' + esc(a.k) + "</span>" +
+        a.b.map(function (x) {
+          return typeof x === "string" ? "<p>" + esc(x) + "</p>" : "<ul>" + x.map(function (li) { return "<li>" + esc(li) + "</li>"; }).join("") + "</ul>";
+        }).join("") +
+        linkSumber +
+      '</div><button class="btn block" data-act="tutup">Selesai membaca</button>', true);
   }
 
   /* ---------- Aksi ---------- */
@@ -493,10 +709,9 @@ async function ambilRiwayatCheckup(idBalita = null) {
       var an = S.anak.filter(function (x) { return x.id === +$("#aAnak").value; })[0], tgl = $("#aTgl").value;
       if (!tgl) return toast("Pilih tanggal kunjungan dulu");
 
-      // Pastikan balita punya uuid di Supabase jika belum ada
       let targetUuid = an.uuid;
       if (!targetUuid) {
-        const balitaBaru = await tambahBalita(an.nama, an.lahir, an.jk === "L" ? "Laki-laki" : "Perempuan");
+        const balitaBaru = await tambahBalita(an.nama, an.lahir, an.jk === "L" ? "Laki-laki" : "Perempuan", currentUser ? currentUser.id_user : null);
         if (balitaBaru) {
           targetUuid = balitaBaru.id_balita;
           an.uuid = targetUuid;
@@ -525,8 +740,10 @@ async function ambilRiwayatCheckup(idBalita = null) {
       modal("Keluar dari BalitaKu?", '<p style="margin-bottom:16px;font-size:16px">Anda perlu masuk lagi untuk membuka data anak.</p><div class="actions"><button class="btn ghost" data-act="tutup">Batal</button><button class="btn" data-act="yaKeluar">Ya, keluar</button></div>');
     }
     else if (act === "yaKeluar") {
-      tutup(); $(".app").innerHTML = '<div class="content" style="text-align:center;padding-top:15vh"><div style="font-size:64px">👋</div><h1><b>Sampai jumpa!</b></h1><p class="sub" style="margin:8px auto 24px">Anda sudah keluar dari BalitaKu.</p><button class="btn" onclick="location.reload()">Masuk lagi</button></div>';
-      $("#navBottom").hidden = true;
+      tutup();
+      currentUser = null;
+      simpanUser();
+      tampilkanLogin();
     }
   });
   document.addEventListener("input", function (e) { if (e.target.id === "cari") $("#kids").innerHTML = kidsHTML(e.target.value); });
@@ -535,11 +752,16 @@ async function ambilRiwayatCheckup(idBalita = null) {
     if (e.target.id === "aAnak") { S.aktif = +e.target.value; }
   });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("#modal").hidden) tutup(); });
-  window.addEventListener("hashchange", function () { var v = location.hash.slice(1); if (v !== cur) go(v); });
+  window.addEventListener("hashchange", function () {
+    if (!currentUser) return;
+    var v = location.hash.slice(1);
+    if (v !== cur) go(v);
+  });
 
   /* ---------- Tema terang/gelap ---------- */
   (function () {
     var root = document.documentElement, btn = $("#themeBtn");
+    if (!btn) return;
     try { var sv = localStorage.getItem("balitaku-theme"); if (sv) root.setAttribute("data-theme", sv); } catch (e) {}
     btn.addEventListener("click", function () {
       var c = root.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"), n = c === "dark" ? "light" : "dark";
@@ -547,8 +769,13 @@ async function ambilRiwayatCheckup(idBalita = null) {
     });
   })();
 
-  go(location.hash.slice(1) || "dashboard");
-  muatDataSupabase();
+  /* ---------- Mulai Aplikasi ---------- */
+  if (!currentUser) {
+    tampilkanLogin();
+  } else {
+    go(location.hash.slice(1) || "dashboard");
+    muatDataSupabase();
+  }
 
   window.BalitaKu = { tambahPengukuran: function (b, kg) { var a = aktif(); a.pengukuran.push({ bulan: b, kg: kg, tb: 0 }); a.pengukuran.sort(function (x, y) { return x.bulan - y.bulan; }); simpan(); refresh(); } };
 })();
